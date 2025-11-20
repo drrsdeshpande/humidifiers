@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ISB Dynamics | Fluid Simulation</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
+    
+    <style>
+        /* Apple-like Typography & Smoothness */
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background: #f5f5f7; /* Apple light gray */
+            overflow-x: hidden;
+            color: #1d1d1f;
+        }
+
+        /* Glassmorphism Utilities */
+        .glass {
+            background: rgba(255, 255, 255, 0.85);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.5);
+        }
+        
+        /* Dock Animation */
+        .dock-item {
+            transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+            transform-origin: center;
+        }
+        .dock-item:hover {
+            transform: translateY(-2px);
+            background: rgba(255,255,255, 0.9);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+        }
+        .dock-item.active {
+            background: #1d1d1f; /* Dark active state for contrast */
+            color: white;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+            transform: scale(1.02);
+        }
+        
+        /* Canvas */
+        canvas {
+            transition: transform 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+
+        /* Scrollbar hiding for clean dock */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col relative selection:bg-blue-500 selection:text-white">
+
+    <!-- Top Navigation / Header -->
+    <nav class="w-full glass z-50 px-8 py-4 flex justify-between items-center sticky top-0 shadow-sm">
+        <div class="flex flex-col">
+            <h1 class="text-xl font-semibold tracking-tight flex items-center gap-2 text-gray-900">
+                ISB <span class="font-light text-gray-500">Dynamics</span>
+            </h1>
+            <p class="text-xs text-gray-400 font-medium tracking-wide uppercase mt-0.5">Physiology Engine v5.2</p>
+        </div>
+        
+        <button onclick="generatePDF()" class="group relative overflow-hidden rounded-lg bg-blue-600 text-white px-5 py-2 text-sm font-medium transition-all hover:bg-blue-700 hover:shadow-md active:scale-95">
+            Download Clinical Report
+        </button>
+    </nav>
+
+    <!-- Main Layout -->
+    <main class="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
+        
+        <!-- Left Side: Visualization -->
+        <section class="flex-1 relative flex flex-col items-center justify-center bg-gradient-to-b from-white to-gray-100 p-8">
+            
+            <!-- Floating Context Bubble -->
+            <div class="absolute top-8 left-8 glass rounded-xl p-5 max-w-xs shadow-sm animate-fade-in z-10 border border-gray-200/50">
+                <h3 class="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Current State</h3>
+                <p id="context-text" class="text-sm text-gray-700 leading-relaxed">
+                    Initializing simulation environment...
+                </p>
+            </div>
+
+            <!-- Canvas Container -->
+            <div class="relative group">
+                <!-- Dynamic glow behind canvas based on state -->
+                <div id="canvas-glow" class="absolute -inset-1 bg-blue-500/20 rounded-full blur-3xl opacity-50 transition-all duration-1000 group-hover:opacity-70"></div>
+                <canvas id="simCanvas" width="500" height="600" class="relative z-10"></canvas>
+            </div>
+
+            <!-- Overlay Data Points (Floating near anatomy) -->
+            <div class="absolute right-10 top-1/2 -translate-y-1/2 flex flex-col gap-4">
+                <div class="glass p-4 rounded-xl shadow-sm border-l-4 border-blue-500 w-48 backdrop-blur-md">
+                    <div class="text-xs text-gray-500 mb-1 uppercase tracking-wide font-bold">ISB Location</div>
+                    <div id="val-shift" class="text-sm font-semibold text-gray-900">Normal</div>
+                </div>
+                <div class="glass p-4 rounded-xl shadow-sm border-l-4 border-indigo-500 w-48 backdrop-blur-md">
+                    <div class="text-xs text-gray-500 mb-1 uppercase tracking-wide font-bold">Inlet Humidity (AH)</div>
+                    <div id="val-ah" class="text-xl font-bold text-indigo-600">10 <span class="text-xs text-gray-500 font-normal">mg/L</span></div>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- Bottom Dock Navigation -->
+        <div class="absolute bottom-8 left-1/2 -translate-x-1/2 z-40 w-auto max-w-[95%]">
+            <div class="glass px-3 py-3 rounded-2xl shadow-xl flex gap-3 overflow-x-auto no-scrollbar items-center">
+                
+                <!-- Text Based Dock Items -->
+                <button onclick="updateScenario('normal')" id="btn-normal" class="dock-item active group flex items-center justify-center px-5 h-10 rounded-lg whitespace-nowrap transition-all">
+                    <span class="text-sm font-semibold">Normal</span>
+                </button>
+
+                <button onclick="updateScenario('bubble')" id="btn-bubble" class="dock-item group bg-white/50 text-gray-600 flex items-center justify-center px-5 h-10 rounded-lg whitespace-nowrap hover:text-cyan-600">
+                    <span class="text-sm font-medium">Bubble Humidifier</span>
+                </button>
+
+                <button onclick="updateScenario('hme')" id="btn-hme" class="dock-item group bg-white/50 text-gray-600 flex items-center justify-center px-5 h-10 rounded-lg whitespace-nowrap hover:text-orange-600">
+                    <span class="text-sm font-medium">Passive HME</span>
+                </button>
+
+                <div class="w-px h-6 bg-gray-300 mx-1 self-center"></div> <!-- Separator -->
+
+                <button onclick="updateScenario('dry')" id="btn-dry" class="dock-item group bg-white/50 text-gray-600 flex items-center justify-center px-5 h-10 rounded-lg whitespace-nowrap hover:text-red-600">
+                    <span class="text-sm font-medium">Dry Gas (ETT)</span>
+                </button>
+                
+                <button onclick="updateScenario('trach')" id="btn-trach" class="dock-item group bg-white/50 text-gray-600 flex items-center justify-center px-5 h-10 rounded-lg whitespace-nowrap hover:text-purple-600">
+                    <span class="text-sm font-medium">Tracheostomy</span>
+                </button>
+
+                <div class="w-px h-6 bg-gray-300 mx-1 self-center"></div> <!-- Separator -->
+
+                <button onclick="updateScenario('active')" id="btn-active" class="dock-item group bg-white/50 text-gray-600 flex items-center justify-center px-5 h-10 rounded-lg whitespace-nowrap hover:text-blue-600">
+                    <span class="text-sm font-medium">Active Humidifier</span>
+                </button>
+
+            </div>
+        </div>
+
+    </main>
+
+<script>
+    const canvas = document.getElementById('simCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // Handle Retina Displays for sharp rendering
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    ctx.scale(dpr, dpr);
+    canvas.style.width = `${rect.width}px`;
+    canvas.style.height = `${rect.height}px`;
+
+    // Physics Constants & Layout
+    const CX = 250; // Center X
+    const MOUTH_Y = 50;
+    const CARINA_Y = 220;
+    const TRACH_Y = 140;
+    const LUNG_BOTTOM_Y = 500;
+    
+    let time = 0;
+
+    // Animation State
+    let state = {
+        mode: 'normal',
+        isbY: CARINA_Y + 30,
+        targetIsbY: CARINA_Y + 30,
+        ah: 10,
+        targetAh: 10,
+        breathPhase: 0,
+        particles: [],
+        lungColor: { r: 252, g: 165, b: 165 }, // Pink
+        targetLungColor: { r: 252, g: 165, b: 165 }
+    };
+
+    // Scenario Definitions
+    const SCENARIOS = {
+        'normal': { 
+            ah: 10, 
+            isbOffset: 30, 
+            color: {r:252, g:165, b:165},
+            desc: "Natural upper airway conditioning. ISB is ~5cm below carina.",
+            shift: "Normal"
+        },
+        'bubble': { 
+            ah: 15, 
+            isbOffset: 50, 
+            color: {r:252, g:165, b:165},
+            desc: "Bubble Humidifier (Unheated). Adds ~15mg/L. Minimal support.",
+            shift: "Normal (Compensated)"
+        },
+        'hme': { 
+            ah: 30, 
+            isbOffset: 60, 
+            color: {r:253, g:186, b:116}, // Slightly darker/orange
+            desc: "Passive HME. Captures exhaled heat. Slight ISB shift.",
+            shift: "Slight Distal Shift"
+        },
+        'dry': { 
+            ah: 0.5, 
+            isbOffset: 200, // Way down
+            color: {r:239, g:68, b:68}, // Red/Inflamed
+            desc: "Dry Medical Gas (ETT). Bypass upper airway. Critical distal shift.",
+            shift: "CRITICAL Distal Shift"
+        },
+        'trach': { 
+            ah: 0.5, 
+            isbOffset: 200, 
+            color: {r:220, g:38, b:38}, 
+            desc: "Tracheostomy (Dry). Direct cold gas to trachea. Severe risk.",
+            shift: "CRITICAL Distal Shift"
+        },
+        'active': { 
+            ah: 44, 
+            isbOffset: -80, // Above Carina (Proximal)
+            color: {r:134, g:239, b:172}, // Green/Healthy/Optimal
+            desc: "Active Humidification (37°C/44mg/L). Optimal protection.",
+            shift: "Proximal (Ideal)"
+        }
+    };
+
+    // Init Particles
+    for(let i=0; i<120; i++) {
+        state.particles.push({
+            x: Math.random() * 400,
+            y: Math.random() * 500,
+            r: 1 + Math.random() * 3,
+            speed: 0.5 + Math.random(),
+            offset: Math.random() * 100
+        });
+    }
+
+    function updateScenario(mode) {
+        // Update internal state
+        state.mode = mode;
+        const s = SCENARIOS[mode];
+        
+        state.targetIsbY = CARINA_Y + s.isbOffset;
+        state.targetAh = s.ah;
+        state.targetLungColor = s.color;
+
+        // UI Updates
+        document.querySelectorAll('.dock-item').forEach(b => {
+            b.classList.remove('active');
+            if(b.id === `btn-${mode}`) b.classList.add('active');
+        });
+
+        document.getElementById('context-text').innerText = s.desc;
+        document.getElementById('val-shift').innerText = s.shift;
+        
+        // Glow Color Update
+        const glow = document.getElementById('canvas-glow');
+        glow.className = `absolute -inset-1 rounded-full blur-3xl opacity-50 transition-all duration-1000 group-hover:opacity-70 ${mode === 'active' ? 'bg-green-400/30' : (mode === 'dry' || mode === 'trach' ? 'bg-red-500/30' : 'bg-blue-500/20')}`;
+    }
+
+    function lerp(start, end, amt) {
+        return (1 - amt) * start + amt * end;
+    }
+
+    // Drawing Helpers
+    function drawAirwayPath(ctx, cx, breath) {
+        ctx.beginPath();
+        const expansion = breath * 5; // Breathing motion
+        
+        // Trachea Top
+        ctx.moveTo(cx - 18, MOUTH_Y);
+        ctx.lineTo(cx - 18, CARINA_Y);
+        
+        // Left Lung
+        ctx.bezierCurveTo(cx - 60 - expansion, CARINA_Y + 30, cx - 140 - expansion, LUNG_BOTTOM_Y, cx - 50, LUNG_BOTTOM_Y);
+        ctx.bezierCurveTo(cx - 20, LUNG_BOTTOM_Y - 20, cx - 5, CARINA_Y + 60, cx - 18, CARINA_Y + 15);
+        
+        // Carina Divot
+        ctx.quadraticCurveTo(cx, CARINA_Y, cx + 18, CARINA_Y + 15);
+        
+        // Right Lung
+        ctx.bezierCurveTo(cx + 5, CARINA_Y + 60, cx + 20, LUNG_BOTTOM_Y - 20, cx + 50, LUNG_BOTTOM_Y);
+        ctx.bezierCurveTo(cx + 140 + expansion, LUNG_BOTTOM_Y, cx + 60 + expansion, CARINA_Y + 30, cx + 18, CARINA_Y);
+        
+        // Trachea Right Wall
+        ctx.lineTo(cx + 18, MOUTH_Y);
+        ctx.closePath();
+    }
+
+    function render() {
+        ctx.clearRect(0, 0, canvas.width/dpr, canvas.height/dpr);
+        
+        // 1. Update Physics/Tweens
+        state.breathPhase += 0.03;
+        const breath = Math.sin(state.breathPhase) * 0.5 + 0.5; // 0 to 1
+        
+        state.isbY = lerp(state.isbY, state.targetIsbY, 0.05);
+        state.ah = lerp(state.ah, state.targetAh, 0.05);
+        
+        // Color Tween
+        state.lungColor.r = lerp(state.lungColor.r, state.targetLungColor.r, 0.05);
+        state.lungColor.g = lerp(state.lungColor.g, state.targetLungColor.g, 0.05);
+        state.lungColor.b = lerp(state.lungColor.b, state.targetLungColor.b, 0.05);
+        const rgbString = `rgb(${Math.round(state.lungColor.r)}, ${Math.round(state.lungColor.g)}, ${Math.round(state.lungColor.b)})`;
+
+        // Update AH Display
+        document.getElementById('val-ah').innerHTML = `${state.ah.toFixed(1)} <span class="text-xs text-gray-500 font-normal">mg/L</span>`;
+
+        // 2. Draw Lungs
+        ctx.save();
+        drawAirwayPath(ctx, CX, breath);
+        
+        // Gradient Fill
+        const grd = ctx.createLinearGradient(CX, MOUTH_Y, CX, LUNG_BOTTOM_Y);
+        grd.addColorStop(0, '#f3f4f6'); // Trachea usually lighter
+        grd.addColorStop(0.4, rgbString);
+        grd.addColorStop(1, `rgba(${state.lungColor.r-40}, ${state.lungColor.g-40}, ${state.lungColor.b-40}, 1)`); // Darker bottom
+        
+        ctx.fillStyle = grd;
+        ctx.shadowColor = "rgba(0,0,0,0.1)";
+        ctx.shadowBlur = 20;
+        ctx.fill();
+        
+        // Inner Stroke
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "rgba(0,0,0,0.05)";
+        ctx.stroke();
+        ctx.restore();
+
+        // 3. Draw Cartilage Rings (Clipped)
+        ctx.save();
+        drawAirwayPath(ctx, CX, breath);
+        ctx.clip();
+        ctx.beginPath();
+        ctx.strokeStyle = "rgba(255,255,255,0.4)";
+        ctx.lineWidth = 2;
+        for(let y=MOUTH_Y+10; y<CARINA_Y; y+=12) {
+            ctx.moveTo(CX-15, y);
+            ctx.lineTo(CX+15, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // 4. Devices (ET Tube / Trach)
+        if(state.mode === 'dry' || state.mode === 'active') {
+            // ETT
+            ctx.fillStyle = "rgba(255,255,255,0.6)";
+            ctx.strokeStyle = "#9ca3af";
+            const tubeW = 12;
+            ctx.fillRect(CX - tubeW/2, MOUTH_Y - 40, tubeW, CARINA_Y - MOUTH_Y - 30);
+            ctx.strokeRect(CX - tubeW/2, MOUTH_Y - 40, tubeW, CARINA_Y - MOUTH_Y - 30);
+            // Cuff
+            ctx.beginPath();
+            ctx.ellipse(CX, CARINA_Y - 45, 10, 6, 0, 0, Math.PI*2);
+            ctx.fillStyle = "rgba(255,255,255,0.8)";
+            ctx.fill();
+            ctx.stroke();
+        }
+        
+        if(state.mode === 'trach') {
+            ctx.fillStyle = "rgba(255,255,255,0.8)";
+            ctx.strokeStyle = "#6b7280";
+            ctx.beginPath();
+            ctx.moveTo(CX - 40, TRACH_Y);
+            ctx.lineTo(CX, TRACH_Y);
+            ctx.lineTo(CX, TRACH_Y + 30);
+            ctx.lineTo(CX - 10, TRACH_Y + 30);
+            ctx.lineTo(CX - 10, TRACH_Y + 12);
+            ctx.lineTo(CX - 40, TRACH_Y + 12);
+            ctx.fill();
+            ctx.stroke();
+        }
+
+        // 5. Particles & ISB
+        // Clip again for particles
+        ctx.save();
+        drawAirwayPath(ctx, CX, breath);
+        ctx.clip();
+
+        // ISB Fill (Area of Saturation)
+        const isbGradient = ctx.createLinearGradient(0, state.isbY, 0, LUNG_BOTTOM_Y);
+        isbGradient.addColorStop(0, "rgba(59, 130, 246, 0.1)"); // Blue transparent
+        isbGradient.addColorStop(1, "rgba(59, 130, 246, 0.4)"); // Blue deeper
+        ctx.fillStyle = isbGradient;
+        ctx.fillRect(0, state.isbY, canvas.width, LUNG_BOTTOM_Y - state.isbY);
+
+        // Particles
+        // Density based on AH
+        const density = state.ah / 44; // 0 to 1
+        const visibleParticles = Math.floor(state.particles.length * density);
+        
+        ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
+        ctx.shadowColor = "rgba(147, 197, 253, 0.8)";
+        ctx.shadowBlur = 5;
+
+        state.particles.forEach((p, i) => {
+            if(i > visibleParticles) return;
+            
+            // Movement
+            p.y += p.speed;
+            if(p.y > LUNG_BOTTOM_Y) {
+                p.y = (state.mode === 'trach') ? TRACH_Y : MOUTH_Y;
+            }
+
+            // Draw "Soft" Particle
+            // Scale X based on airway width approx
+            let widthAtY = (p.y > CARINA_Y) ? 100 : 15;
+            let px = CX + Math.sin(time*0.02 + p.offset) * widthAtY;
+            
+            ctx.beginPath();
+            ctx.arc(px, p.y, p.r, 0, Math.PI*2);
+            ctx.fill();
+        });
+        
+        // ISB Line (Glowing)
+        ctx.beginPath();
+        ctx.moveTo(CX - 120, state.isbY);
+        ctx.lineTo(CX + 120, state.isbY);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#3b82f6"; // Blue 500
+        ctx.shadowColor = "#60a5fa";
+        ctx.shadowBlur = 10;
+        ctx.stroke();
+        
+        // ISB Label
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = "#2563eb";
+        ctx.font = "bold 12px -apple-system";
+        ctx.fillText("ISB (37°C / 100% RH)", CX + 60, state.isbY - 8);
+
+        ctx.restore(); // End Clip
+
+        time++;
+        requestAnimationFrame(render);
+    }
+
+    // Start Loop
+    render();
+
+    // PDF Generator
+    async function generatePDF() {
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
+        
+        doc.setFillColor(245, 245, 247);
+        doc.rect(0, 0, 210, 40, 'F');
+        doc.setFontSize(24);
+        doc.setTextColor(29, 29, 31);
+        doc.text("Respiratory Humidification", 15, 20);
+        doc.setFontSize(12);
+        doc.setTextColor(134, 134, 139);
+        doc.text("Clinical Evidence & Protocol Guide", 15, 30);
+
+        let y = 50;
+        
+        doc.setFontSize(14);
+        doc.setTextColor(0, 113, 227);
+        doc.text("1. Optimal Humidity Definitions", 15, y);
+        y += 10;
+        doc.setFontSize(10);
+        doc.setTextColor(0, 0, 0);
+        doc.text("Thermodynamically Neutral State:", 15, y);
+        doc.text("- Temperature: 37°C", 20, y+5);
+        doc.text("- Relative Humidity: 100%", 20, y+10);
+        doc.text("- Absolute Humidity: 44 mg/L", 20, y+15);
+        
+        y += 25;
+        
+        doc.setFontSize(14);
+        doc.setTextColor(0, 113, 227);
+        doc.text("2. Device Comparison Matrix", 15, y);
+        y += 10;
+
+        doc.autoTable({
+            startY: y,
+            head: [['Device', 'Output', 'Key Limitations', 'Clinical Use Case']],
+            body: [
+                ['Bubble Humidifier', '15-20 mg/L', 'Inefficient at >10LPM flows. Risk of bacterial aerosolization.', 'Low-flow oxygen (Comfort only)'],
+                ['HME (Passive)', '28-32 mg/L', 'Adds dead space. Occlusion risk (8.2% vs 0.9%).', 'Short-term transport, anesthesia.'],
+                ['Active Humidifier', '44 mg/L', 'Requires power/water source.', 'Invasive ventilation, long-term care.']
+            ],
+            theme: 'grid',
+            headStyles: { fillColor: [0, 113, 227] },
+        });
+
+        doc.save("ISB_Evidence_Report.pdf");
+    }
+
+</script>
+</body>
+</html>
